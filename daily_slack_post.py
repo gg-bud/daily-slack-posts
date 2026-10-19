@@ -151,7 +151,30 @@ def get_nasa_apod_from_science() -> dict | None:
             title = parts[1].strip()
 
     if not media_id:
-        print("  science.nasa.gov post has no featured_media.")
+        # featured_media=0 means this is a video post — fetch the full post to extract the URL
+        print("  science.nasa.gov post has no featured_media — checking for video...")
+        try:
+            post_url = f"{SCIENCE_NASA_WP_API}/image-article/{post['id']}?_fields=content"
+            resp = request_with_retries(post_url, timeout=20)
+            resp.raise_for_status()
+            content_html = resp.json().get("content", {}).get("rendered", "")
+            # Look for an MP4 source in the video block
+            soup = BeautifulSoup(content_html, "html.parser")
+            video_source = soup.find("source", attrs={"type": "video/mp4"})
+            if video_source and video_source.get("src"):
+                video_url = video_source["src"]
+                print(f"  Found video URL: {video_url}")
+                return {
+                    "title": title,
+                    "url": video_url,
+                    "hdurl": video_url,
+                    "explanation": "",
+                    "media_type": "video",
+                    "page_url": page_url,
+                }
+        except Exception as e:
+            print(f"  Video content fetch failed: {e}")
+        print("  Could not extract video URL from post content.")
         return None
 
     # Step 2: fetch the media item to get the actual image URL

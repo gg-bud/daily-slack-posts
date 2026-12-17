@@ -103,14 +103,14 @@ def get_nasa_apod_from_science() -> dict | None:
     """
     today_str = str(date.today())  # YYYY-MM-DD
 
-    # Step 1: search for this month's APOD posts.
-    # Note: orderby=date returns [] for this custom post type — use search instead.
-    today_obj = date.fromisoformat(today_str)
-    month_lower = today_obj.strftime("%B").lower()  # e.g. "october"
-    search_term = f"apod-{today_obj.year}-{month_lower}"
+    # Step 1: fetch posts for today's date using WordPress date range filtering.
+    # This is more reliable than search (avoids slug naming inconsistencies and
+    # per_page limits as the month grows).
+    after = f"{today_str}T00:00:00"
+    before = f"{today_str}T23:59:59"
     list_url = (
         f"{SCIENCE_NASA_WP_API}/image-article"
-        f"?per_page=5&search={search_term}"
+        f"?after={after}&before={before}"
         f"&_fields=id,date,slug,title,link,featured_media"
     )
     try:
@@ -122,21 +122,10 @@ def get_nasa_apod_from_science() -> dict | None:
         return None
 
     if not posts:
-        print(f"  science.nasa.gov returned no image-article posts for search '{search_term}'.")
+        print(f"  science.nasa.gov has no image-article post for today ({today_str}).")
         return None
 
-    # Find the post for today specifically (results may include multiple days)
-    post = None
-    for candidate in posts:
-        post_date = candidate.get("date", "")[:10]  # "YYYY-MM-DD"
-        if post_date == today_str:
-            post = candidate
-            break
-
-    if post is None:
-        latest_date = posts[0].get("date", "")[:10] if posts else "none"
-        print(f"  science.nasa.gov has no post for today ({today_str}). Latest is {latest_date}.")
-        return None
+    post = posts[0]  # date filter guarantees this is today's post
 
     media_id = post.get("featured_media")
     page_url = post.get("link", "https://science.nasa.gov/apod/")
@@ -525,12 +514,14 @@ def main():
             errors.append(f"Slack post: {e}")
 
     # Summarise outcome.
-    # Treat a NASA-only failure as a warning (exit 0) if the Slack post went out.
-    # Only exit 1 if the Slack post itself failed or nothing was posted at all.
+    # Exit 1 only if the Slack post itself failed.
+    # A content fetch failure (NASA, Wikiquote) is a warning: the post still went out,
+    # or there was nothing enabled to post (e.g. secondary workflow with APOD disabled
+    # and NASA down). Either way, don't send a failure email for upstream API outages.
     slack_errors = [e for e in errors if e.startswith("Slack post")]
     non_slack_errors = [e for e in errors if not e.startswith("Slack post")]
 
-    if slack_errors or not slack_posted:
+    if slack_errors:
         print(f"\nFailed with {len(errors)} error(s):")
         for err in errors:
             print(f"  - {err}")
